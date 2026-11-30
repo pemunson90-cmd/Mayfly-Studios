@@ -2,7 +2,7 @@
 """Mayfly Coffee Lab: randomized matched calls, source-grounded blind scoring.
 Read-only historical source, no production writes, manual GitHub Actions trigger.
 """
-import os, json, random, hashlib, time, urllib.request, urllib.error, pathlib, re, sys
+import os, json, random, hashlib, time, urllib.request, urllib.error, pathlib, re, sys, tempfile
 SOURCE="https://raw.githubusercontent.com/pemunson90-cmd/Siren-s-Song/f1ea536/game/src/simulation/simulation.gd"
 EXPECTED="48940b8dbebece0b3aab7c425bee154fdb447700"
 MODEL=os.getenv("GEMINI_MODEL","gemini-3.8-flash")
@@ -64,40 +64,51 @@ def trial(kind,task,key,source,pair):
             "usage":usages,"total_tokens":sum(tokens(u) for u in usages),
             "elapsed_seconds":round(time.monotonic()-start,2),
             "source_checks":source_checks(final,source)}
-def write(name,obj):
-    OUT.mkdir(exist_ok=True)
-    (OUT/name).write_text(json.dumps(obj,indent=2,ensure_ascii=False)+"\n")
+def create_run_dir():
+    OUT.mkdir(parents=True,exist_ok=True)
+    # mkdtemp atomically reserves a fresh directory, retrying name collisions.
+    return pathlib.Path(tempfile.mkdtemp(prefix="run-",dir=OUT)).resolve()
+def write(out,name,obj):
+    (out/name).write_text(json.dumps(obj,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
 def main():
-    key=os.getenv("GEMINI_API_KEY")
-    if not key: raise SystemExit("GEMINI_API_KEY missing")
-    source,sha=fetch_source()
-    task=("Diagnose the historical Siren patrol-stalling defect, smallest safe fix, "
-          "and a liveness regression test. Cite exact source functions. "
-          "Do not consult later fixes or audits.\nSOURCE:\n"+source)
+    out=create_run_dir()
+    print(f"Results directory: {out}",flush=True)
     order=[(p,c) for p in range(1,PAIRS+1) for c in ("control","coffee")]
     random.Random("mayfly-0.8-balanced").shuffle(order)
-    manifest={"schema":2,"status":"running","model":MODEL,"source_blob":sha,
+    manifest={"schema":2,"status":"running","model":MODEL,"source_blob":None,
+              "run_dir":str(out),
               "source_url":SOURCE,"pairs":PAIRS,"conditions":order,
               "design":"Matched three calls per condition, same source and per-call output cap; token use is measured, not forced equal.",
               "limitations":["Single historical bug; repeated trials are not independent tasks",
                              "Prompt content differs by treatment","Token counts and reasoning budgets may differ",
                              "Static indicators are not executed regression tests or blinded expert grading"],
               "trials":[]}
-    write("manifest.json",manifest)
+    write(out,"manifest.json",manifest)
     try:
+        if os.getenv("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as output:
+                output.write(f"run_dir={out}\n")
+        key=os.getenv("GEMINI_API_KEY")
+        if not key: raise SystemExit("GEMINI_API_KEY missing")
+        source,sha=fetch_source()
+        manifest["source_blob"]=sha
+        task=("Diagnose the historical Siren patrol-stalling defect, smallest safe fix, "
+              "and a liveness regression test. Cite exact source functions. "
+              "Do not consult later fixes or audits.\nSOURCE:\n"+source)
         for i,(pair,condition) in enumerate(order,1):
             result=trial(condition,task,key,source,pair)
             filename=f"trial-{i:02d}.json"
-            write(filename,result)
+            write(out,filename,result)
             manifest["trials"].append({"pair":pair,"condition":condition,"file":filename,
                                        "tokens":result["total_tokens"],"seconds":result["elapsed_seconds"],
                                        "checks":result["source_checks"]})
-            write("manifest.json",manifest)
+            write(out,"manifest.json",manifest)
         manifest["status"]="completed"
-    except Exception as exc:
+    except (Exception,SystemExit,KeyboardInterrupt) as exc:
         manifest["status"]="failed";manifest["error_type"]=type(exc).__name__
         manifest["error"]=str(exc)[:500]
         raise
     finally:
-        write("manifest.json",manifest)
+        write(out,"manifest.json",manifest)
+    return out
 if __name__=="__main__":main()

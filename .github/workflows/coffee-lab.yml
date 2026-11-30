@@ -24,16 +24,17 @@ jobs:
       - name: Test experiment logic (no API calls)
         run: python3 -m unittest -v test_coffee.py
       - name: Run isolated read-only trial
+        id: trial
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ inputs.model }}
           MAYFLY_PAIRS: ${{ inputs.pairs }}
         run: python3 run_coffee.py
       - name: Save experiment results
-        if: always()
+        if: ${{ always() && steps.trial.outputs.run_dir != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: mayfly-coffee-results
-          path: results/
+          path: ${{ steps.trial.outputs.run_dir }}/
           if-no-files-found: warn
           retention-days: 14
