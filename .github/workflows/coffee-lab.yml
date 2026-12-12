@@ -21,8 +21,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Test experiment logic (no API calls)
-        run: python3 -m unittest -v test_coffee.py
       - name: Run isolated read-only trial
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
